@@ -59,7 +59,12 @@ function showView(view, animate = true) {
   const to = VIEWS.indexOf(view);
   if (from !== to) {
     finishViewSwipe?.();
-    tabs.forEach(tab => tab.classList.toggle('active', tab.dataset.view === view));
+    tabs.forEach(tab => {
+      const active = tab.dataset.view === view;
+      tab.classList.toggle('active', active);
+      if (active) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    });
     for (const v of VIEWS) $(`#${v}`).classList.toggle('hidden', v !== view);
     if (animate && !reducedMotion.matches) swipeIn($(`#${view}`), to > from ? 'enter-right' : 'enter-left');
   }
@@ -253,7 +258,9 @@ function renderWarning(control, label, warning, title = '') {
 // 選択肢を並べ、クリックで filter[key] を切り替える。消えた選択肢は 'all' に戻す
 function renderChips(container, key, entries, labelOf = v => v, titleOf = () => '', overdueOf) {
   if (filter[key] !== 'all' && !entries.has(filter[key])) filter[key] = 'all';
-  const focused = container.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
+  const activeChip = document.activeElement;
+  const focused = container.contains(activeChip) && activeChip.matches('.chip:focus-visible')
+    ? activeChip.dataset.value : undefined;
   container.replaceChildren();
   scheduleChipConnectors();
   if (entries.size === 0) return;
@@ -261,18 +268,14 @@ function renderChips(container, key, entries, labelOf = v => v, titleOf = () => 
   for (const [value, n] of [['all', all], ...entries]) {
     const label = value === 'all' ? tr(lang, 'all') : labelOf(value);
     const active = filter[key] === value;
-    const c = el(overdueOf ? 'button' : 'span', `chip${active ? ' active' : ''}`);
+    const c = el('button', `chip${active ? ' active' : ''}`);
+    c.type = 'button';
+    c.dataset.value = value;
+    c.setAttribute('aria-pressed', String(active));
     c.append(`${label} `, el('span', 'chip-count', n));
     const title = value === 'all' ? '' : titleOf(value);
-    if (overdueOf) {
-      c.type = 'button';
-      c.dataset.value = value;
-      c.setAttribute('aria-pressed', String(active));
-      const overdue = overdueOf(value);
-      renderWarning(c, c.textContent, overdue ? tr(lang, 'tabOverdue', { n: overdue }) : '', title);
-    } else {
-      c.title = title;
-    }
+    const overdue = overdueOf?.(value);
+    renderWarning(c, c.textContent, overdue ? tr(lang, 'tabOverdue', { n: overdue }) : '', title);
     c.onclick = () => { filter[key] = value; render(current); };
     container.append(c);
     if (focused === value || (value === 'all' && focused !== undefined && !entries.has(focused))) {
@@ -299,13 +302,14 @@ function renderTodos(todos, error) {
   const shown = inRepo.filter(t => filter.action === 'all' || actionOf(t) === filter.action)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
 
-  const ul = todoConnector.list;
   todoConnector.hoveredRow = null;
-  ul.replaceChildren();
-  if (!shown.length && !error) ul.append(el('li', 'empty', tr(lang, 'emptyTodos')));
+  const rows = [];
+  if (!shown.length && !error) rows.push(el('li', 'empty', tr(lang, 'emptyTodos')));
   for (const t of shown) {
     const li = el('li');
-    const main = el('div', 'main');
+    const main = el('a', 'main todo-link');
+    externalLink(main, t.target_url);
+    main.dataset.rowFocus = `${t.id}:link`;
     const title = el('div', 'title');
     title.append(el('span', `tag t-${actionTone(t.action_name)}`, actionOf(t)));
     const ref = todoRef(t);
@@ -321,6 +325,7 @@ function renderTodos(todos, error) {
     if (due) trail.append(el('span', due.cls, due.text));
     const btn = el('button', 'done-button');
     btn.type = 'button';
+    btn.dataset.rowFocus = `${t.id}:done`;
     btn.setAttribute('aria-label', tr(lang, 'done'));
     btn.title = lang === 'en' ? 'Mark this To-Do as done on GitLab' : 'GitLab 上で To-Do を完了にする';
     btn.innerHTML = `<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"
@@ -343,8 +348,9 @@ function renderTodos(todos, error) {
     };
     li.append(main, trail, btn);
     li.onclick = () => window.api.open(t.target_url);
-    ul.append(li);
+    rows.push(li);
   }
+  replaceRows(todoConnector.list, rows);
 }
 
 // To-Do の期限。Issue の期限がなければマイルストーンを見る
@@ -376,7 +382,7 @@ function relatedMrBadge(mr, issueKey) {
   const status = tr(lang, MR_STATUS_LABELS[kind]);
   const link = el('a', `related-mr-link mr-status s-${kind}`);
   link.dataset.mrKey = itemKey(mr);
-  link.dataset.assignedFocus = `${issueKey}:mr:${link.dataset.mrKey}`;
+  link.dataset.rowFocus = `${issueKey}:mr:${link.dataset.mrKey}`;
   link.title = mr.title;
   link.setAttribute('aria-label', tr(lang, 'mrLinkLabel', { iid: mr.iid, title: mr.title, state: status }));
   externalLink(link, mr.web_url);
@@ -384,12 +390,12 @@ function relatedMrBadge(mr, issueKey) {
   return link;
 }
 
-function replaceAssignedRows(list, rows) {
+function replaceRows(list, rows) {
   const active = document.activeElement;
-  const focusKey = list.contains(active) ? active.dataset.assignedFocus : null;
+  const focusKey = list.contains(active) ? active.dataset.rowFocus : null;
   list.replaceChildren(...rows);
-  if (focusKey) [...list.querySelectorAll('[data-assigned-focus]')]
-    .find(e => e.dataset.assignedFocus === focusKey)?.focus({ preventScroll: true });
+  if (focusKey) [...list.querySelectorAll('[data-row-focus]')]
+    .find(e => e.dataset.rowFocus === focusKey)?.focus({ preventScroll: true });
 }
 
 function assignedRow(i, relatedMrsByIssue) {
@@ -398,7 +404,7 @@ function assignedRow(i, relatedMrsByIssue) {
   const issueLink = el('a', 'assigned-item-link');
   externalLink(issueLink, i.web_url);
   const key = validItemId(i.project_id) && validItemId(i.iid) ? itemKey(i) : null;
-  if (key) issueLink.dataset.assignedFocus = `${key}:item`;
+  if (key) issueLink.dataset.rowFocus = `${key}:item`;
   const title = el('div', 'title');
   title.append(el('span', `tag t-${workItemTone(workItemType(i))}`, workItemTypeLabel(lang, workItemType(i))), `#${i.iid} ${i.title}`);
   const meta = el('div', 'meta');
@@ -446,7 +452,7 @@ function renderAssigned(items, limited, error, relatedMrsByIssue = {}) {
   const { dated, undated } = splitByDue(shown);
   const row = i => assignedRow(i, relatedMrsByIssue);
   assignedConnector.hoveredRow = null;
-  replaceAssignedRows(assignedConnector.list, [
+  replaceRows(assignedConnector.list, [
     ...(!shown.length && !error ? [el('li', 'empty', tr(lang, 'emptyAssigned'))] : []),
     ...dated.map(row),
     ...(undated.length ? [el('li', 'separator', tr(lang, 'noDueDate')), ...undated.map(row)] : []),
