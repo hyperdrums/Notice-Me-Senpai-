@@ -75,7 +75,7 @@ function initialTodos(base) {
     }),
     makeTodo({
       id: 103, action_name: 'mentioned', target_type: 'MergeRequest',
-      target: { iid: 7, title: 'CI: electron-builder のキャッシュを最適化' },
+      target: { iid: 7, title: 'CI: electron-builder のキャッシュを最適化', milestone: { due_date: day(-1) } },
       project: { id: 2, name_with_namespace: 'Other / Proj B', path_with_namespace: 'other/proj-b' },
       author: { id: 3, name: '鈴木 一郎', username: 'suzuki' },
       target_url: `${base}/other/proj-b/-/merge_requests/7`,

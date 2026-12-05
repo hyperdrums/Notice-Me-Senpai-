@@ -9,7 +9,7 @@ const pendingDoneIds = new Set();
 const filter = { action: 'all', todoRepo: 'all', assignedRepo: 'all', assignedType: 'all' };
 
 // ---------- タブ ----------
-const VIEWS = ['list', 'assigned', 'settings'];
+const VIEWS = ['list', 'mention', 'assigned', 'settings'];
 const tabTrack = $('.tab-track');
 const tabIndicator = tabTrack.querySelector('.tab-indicator');
 const tabs = tabTrack.querySelectorAll('.tab');
@@ -89,6 +89,7 @@ window.addEventListener('resize', () => {
 const svgNS = 'http://www.w3.org/2000/svg';
 const chipConnectors = [
   ['#list', '#todoRepos', '#actions', '#todos'],
+  ['#mention', '#mentionRepos', null, '#mentions'],
   ['#assigned', '#assignedRepos', '#assignedTypes', '#assignedItems'],
 ].map(([view, repos, types, rows]) => {
   const section = $(view);
@@ -97,7 +98,7 @@ const chipConnectors = [
   svg.setAttribute('class', 'chip-connector');
   svg.setAttribute('aria-hidden', 'true');
   section.prepend(svg);
-  const connector = { section, svg, repos: $(repos), types: $(types), list, hoveredRow: null, renderedRow: null };
+  const connector = { section, svg, repos: $(repos), types: types && $(types), list, hoveredRow: null, renderedRow: null };
   const cardRow = target => target instanceof Element && target.closest('li:not(.empty, .separator)');
   list.addEventListener('mouseover', e => {
     const row = cardRow(e.target);
@@ -117,7 +118,7 @@ const chipConnectors = [
   list.addEventListener('scroll', scheduleChipConnectors, { passive: true });
   return connector;
 });
-const [todoConnector, assignedConnector] = chipConnectors;
+const [todoConnector, mentionConnector, assignedConnector] = chipConnectors;
 
 function chipConnectorPath(origin, upper, lower, detourBar) {
   const x1 = upper.left + upper.width / 2 - origin.left;
@@ -192,7 +193,7 @@ function scheduleChipConnectors() {
       const hasLowerRepoRow = upper && [...repos.querySelectorAll('.chip:not(.active)')]
         .some(chip => chip.getBoundingClientRect().bottom > upper.bottom + 2);
       repos.classList.toggle('connector-detour', Boolean(hasLowerRepoRow));
-      const type = types.querySelector('.chip.active')?.getBoundingClientRect();
+      const type = types?.querySelector('.chip.active')?.getBoundingClientRect();
       const row = connector.hoveredRow;
       const origin = svg.getBoundingClientRect();
       const detourBar = hasLowerRepoRow ? repos.getBoundingClientRect() : null;
@@ -293,25 +294,40 @@ function countBy(items, keyOf) {
   return m;
 }
 
-// ---------- To-Do タブ ----------
+// ---------- Activity / Mention タブ ----------
 function renderTodos(todos, error) {
-  renderChips($('#todoRepos'), 'todoRepo', countBy(todos, t => todoRepo(t, lang)), shortName, p => p);
+  const repos = countBy(todos, t => todoRepo(t, lang));
+  for (const { repos: bar } of [todoConnector, mentionConnector]) {
+    renderChips(bar, 'todoRepo', repos, shortName, p => p);
+  }
   const inRepo = todos.filter(t => filter.todoRepo === 'all' || todoRepo(t, lang) === filter.todoRepo);
   const actionOf = t => actionLabel(lang, t.action_name);
-  renderChips($('#actions'), 'action', countBy(inRepo, actionOf));
-  const shown = inRepo.filter(t => filter.action === 'all' || actionOf(t) === filter.action)
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
+  const activity = inRepo.filter(t => t.action_name !== 'mentioned');
+  renderChips($('#actions'), 'action', countBy(activity, actionOf));
+  const shownActivity = activity.filter(t => filter.action === 'all' || actionOf(t) === filter.action);
+  const mentions = inRepo.filter(t => t.action_name === 'mentioned');
+  renderTodoRows(todoConnector, shownActivity, 'emptyTodos', error);
+  renderTodoRows(mentionConnector, mentions, 'emptyMentions', error);
 
-  todoConnector.hoveredRow = null;
+  const overdue = todos.filter(t => t.action_name === 'mentioned' && dueInfoOr(t, lang)?.cls === 'due over').length;
+  const tab = $('#mentionTab');
+  const label = tr(lang, 'tabMention');
+  tab.textContent = label;
+  renderWarning(tab, label, overdue ? tr(lang, 'tabOverdue', { n: overdue }) : '');
+}
+
+function renderTodoRows(connector, shown, emptyKey, error) {
+  shown.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
+  connector.hoveredRow = null;
   const rows = [];
-  if (!shown.length && !error) rows.push(el('li', 'empty', tr(lang, 'emptyTodos')));
+  if (!shown.length && !error) rows.push(el('li', 'empty', tr(lang, emptyKey)));
   for (const t of shown) {
     const li = el('li');
     const main = el('a', 'main todo-link');
     externalLink(main, t.target_url);
     main.dataset.rowFocus = `${t.id}:link`;
     const title = el('div', 'title');
-    title.append(el('span', `tag t-${actionTone(t.action_name)}`, actionOf(t)));
+    title.append(el('span', `tag t-${actionTone(t.action_name)}`, actionLabel(lang, t.action_name)));
     const ref = todoRef(t);
     title.append(`${TYPES[t.target_type] ?? t.target_type}${ref ? ` ${ref}` : ''} ${t.target?.title ?? ''}`);
     const meta = el('div', 'meta');
@@ -319,9 +335,9 @@ function renderTodos(todos, error) {
     main.append(title, meta);
     if (t.body) main.append(el('div', 'body', t.body));
     // 作業アイテムタブと同じく、期限は行の右端（末尾の枠）にまとめる。
-    // アサインだけ期限を出す（Issue の期限、なければマイルストーンの期限）
+    // Activity はアサインの期限を、Mention はメンション先の期限を表示する。
     const trail = el('div', 'trail');
-    const due = t.action_name === 'assigned' ? dueInfoOr(t, lang) : null;
+    const due = t.action_name === 'assigned' || connector === mentionConnector ? dueInfoOr(t, lang) : null;
     if (due) trail.append(el('span', due.cls, due.text));
     const btn = el('button', 'done-button');
     btn.type = 'button';
@@ -337,8 +353,10 @@ function renderTodos(todos, error) {
     btn.onclick = async e => {
       e.stopPropagation();
       pendingDoneIds.add(t.id);
-      li.classList.add('done-pending');
-      btn.disabled = true;
+      for (const button of document.querySelectorAll(`[data-row-focus="${CSS.escape(btn.dataset.rowFocus)}"]`)) {
+        button.closest('li').classList.add('done-pending');
+        button.disabled = true;
+      }
 
       const done = await window.api.done(t.id).catch(() => false);
       pendingDoneIds.delete(t.id);
@@ -350,7 +368,7 @@ function renderTodos(todos, error) {
     li.onclick = () => window.api.open(t.target_url);
     rows.push(li);
   }
-  replaceRows(todoConnector.list, rows);
+  replaceRows(connector.list, rows);
 }
 
 // To-Do の期限。Issue の期限がなければマイルストーンを見る
