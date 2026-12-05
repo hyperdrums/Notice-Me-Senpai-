@@ -89,6 +89,15 @@ const evl = async expression => {
 const click = sel => evl(`document.querySelector(${JSON.stringify(sel)}).click()`);
 const clickChip = (bar, text) => evl(
   `[...document.querySelectorAll(${JSON.stringify(bar + ' .chip')})].find(c => c.textContent.includes(${JSON.stringify(text)})).click()`);
+const enterKey = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' };
+const spaceKey = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' };
+const tabKey = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
+async function pressKey({ text, ...key }) {
+  await cdp.send('Input.dispatchKeyEvent', { ...key, type: text ? 'keyDown' : 'rawKeyDown', text });
+  await cdp.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+}
+const focus = selector => evl(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+const isFocused = selector => evl(`document.activeElement.matches(${JSON.stringify(selector)})`);
 
 // 画面側の変化を待つ
 async function waitFor(label, expression, timeout = 30000) {
@@ -127,6 +136,11 @@ async function checkTabIndicator(label, view) {
       && Math.abs(pill.x - tab.x) <= 0.5 && Math.abs(pill.width - tab.width) <= 0.5;
   })()`;
   check(label, await waitFor(label, matches, 5000));
+  check(`${view}: 現在のタブだけに aria-current="page" が付く`, await evl(`(() => {
+    const currentTabs = document.querySelectorAll('.tab[aria-current]');
+    return currentTabs.length === 1
+      && currentTabs[0].matches('.tab.active[data-view="${view}"][aria-current="page"]');
+  })()`));
 }
 
 async function checkChipConnector(label, view, repos, types) {
@@ -719,10 +733,8 @@ async function checkConfigMessage(key, settingsKey = key) {
     look.mrBorder === '0px' && neutral(look.mrText) && !neutral(look.mrMarkColor) && /[●○✓✕?]/.test(look.mrMark ?? ''),
     `${look.mrBorder} / ${look.mrText} / ${look.mrMarkColor} / ${look.mrMark}`);
 
-  await evl(`document.querySelector('#assignedTypes .chip[data-value="task"]').focus()`);
-  const enterKey = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
-  await cdp.send('Input.dispatchKeyEvent', { ...enterKey, type: 'keyDown', text: '\r' });
-  await cdp.send('Input.dispatchKeyEvent', { ...enterKey, type: 'keyUp' });
+  await focus('#assignedTypes .chip[data-value="task"]');
+  await pressKey(enterKey);
   await waitFor('タスクのみ', `document.querySelectorAll(${JSON.stringify(ROWS)}).length === 2`);
   check('キーボード Enter で種別を絞り込める', (await count(ROWS)) === 2);
   check('キーボードで選択した chip は再描画後もフォーカスと選択状態を持つ', await evl(
@@ -823,16 +835,67 @@ async function checkConfigMessage(key, settingsKey = key) {
   const repoCounts = await evl(`[...document.querySelectorAll('#todoRepos .chip > .chip-count')].map(e => e.textContent).join('|')`);
   check('リポジトリのチップと件数バッジ', chips.includes('proj-a 2') && chips.includes('proj-b 2') && repoCounts === '4|2|2',
     `${chips} / ${repoCounts}`);
-  await clickChip('#todoRepos', 'proj-b');
+
+  const settingsTab = '.tab[data-view="settings"]';
+  const todoOrder = [settingsTab];
+  for (const bar of ['#todoRepos', '#actions']) {
+    const chipCount = await count(`${bar} > .chip`);
+    for (let i = 1; i <= chipCount; i++) todoOrder.push(`${bar} > button.chip:nth-child(${i})`);
+  }
+  for (let i = 1; i <= 4; i++) {
+    todoOrder.push(`#todos > li:nth-child(${i}) > a.todo-link[href]`, `#todos > li:nth-child(${i}) > .done-button`);
+  }
+  todoOrder.push('#refresh');
+  const checkTodoOrder = async (label, order, modifiers) => {
+    const missed = [];
+    for (const selector of order) {
+      await pressKey({ ...tabKey, modifiers });
+      if (!(await isFocused(selector))) missed.push(selector);
+    }
+    check(label, missed.length === 0, missed.join(' → '));
+  };
+  await focus(settingsTab);
+  await checkTodoOrder('Activity の Tab 順はチップ → 通知リンクと完了ボタン → 更新', todoOrder.slice(1), 0);
+  await focus('#refresh');
+  await checkTodoOrder('Activity の Shift+Tab は更新からチップへ逆順に辿れる', todoOrder.slice(0, -1).reverse(), 8);
+
+  const activityRepo = '#todoRepos button.chip[data-value="other/proj-b"]';
+  await focus(activityRepo);
+  await pressKey(enterKey);
   await waitFor('proj-b のみ', `document.querySelectorAll('#todos li').length === 2`);
-  check('リポジトリで絞り込み', (await count('#todos li')) === 2);
-  await clickChip('#actions', 'メンション');
+  check('Activity の Enter でリポジトリを絞り込み、同じチップにフォーカス枠を保つ',
+    (await count('#todos li')) === 2 && await isFocused(`${activityRepo}[aria-pressed="true"]:focus-visible`));
+  const activityAction = '#actions button.chip[data-value="メンション"]';
+  await focus(activityAction);
+  await pressKey(spaceKey);
   await waitFor('種別でも絞り込み', `document.querySelectorAll('#todos li').length === 1`);
-  check('種別でも絞り込み', (await count('#todos li')) === 1);
+  check('Activity の Space で分類を絞り込み、同じチップにフォーカス枠を保つ',
+    (await count('#todos li')) === 1 && await isFocused(`${activityAction}[aria-pressed="true"]:focus-visible`));
   await checkChipConnector('Activity の接続線がリポジトリと分類の選択に追従する', 'list', 'todoRepos', 'actions');
   await shot('03-filtered.png');
+
+  const todoLink = '#todos a.todo-link[href]';
+  const todoUrl = `${m.url}/other/proj-b/-/merge_requests/7`;
+  const beforeTodoOpen = await evlMain('globalThis.__opened.length');
+  await focus(todoLink);
+  await evl('render(current)');
+  check('Activity の通知リンクは再描画後もフォーカスを保つ', await isFocused(todoLink));
+  await pressKey(enterKey);
+  await waitUntil('通知リンクの Enter で URL を開く', async () =>
+    (await evlMain(`globalThis.__opened[${beforeTodoOpen}]`)) === todoUrl);
+  check('通知リンクの Enter で対象 URL を外部ブラウザに一度だけ渡す',
+    (await evlMain('globalThis.__opened.length')) === beforeTodoOpen + 1);
+
+  const allActions = '#actions button.chip[data-value="all"]';
+  const point = await evl(`(() => {
+    const { x, y, width, height } = document.querySelector('${allActions}').getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`);
+  await cdp.send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
+  check('Activity のマウス選択ではキーボード用のフォーカス枠を出さない',
+    (await count(`${allActions}[aria-pressed="true"]`)) === 1 && (await count('#list .chip:focus-visible')) === 0);
   await clickChip('#todoRepos', 'All');
-  await clickChip('#actions', 'All');
   await waitFor('全件に戻す', `document.querySelectorAll('#todos li').length === 4`);
 
   // 7) 「完了」ボタン → 押した瞬間に反応し、失敗時は復元、成功時は一覧から消える
@@ -1171,9 +1234,10 @@ async function checkConfigMessage(key, settingsKey = key) {
     const track = header.querySelector('.tab-track');
     const trackRect = track.getBoundingClientRect();
     const tabs = [...track.querySelectorAll('.tab')];
-    return [track, ...tabs, header.querySelector('#refresh'), header.querySelector('#last-updated')].flatMap(element => {
+    return [track, ...tabs, document.querySelector('#refresh'), document.querySelector('#last-updated')].flatMap(element => {
       const rect = element.getBoundingClientRect();
-      const outside = rect.width === 0 || rect.left < bounds.left || rect.right > bounds.right;
+      const outside = rect.width === 0 || rect.left < bounds.left || rect.right > bounds.right
+        || rect.top < bounds.top || rect.bottom > bounds.bottom;
       const clippedTab = element.matches('.tab') && (rect.left < trackRect.left || rect.right > trackRect.right
         || rect.top !== tabs[0].getBoundingClientRect().top || rect.bottom > trackRect.bottom
         || element.scrollWidth > element.clientWidth);
