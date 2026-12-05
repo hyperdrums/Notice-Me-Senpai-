@@ -19,6 +19,7 @@
   <div class="tab-track">
     <div class="tab-indicator" aria-hidden="true"></div>
     <button type="button" class="tab active" data-view="list" data-i18n="tabList" aria-current="page">Activity</button>
+    <button type="button" class="tab" data-view="mention" id="mentionTab">Mention</button>
     <button type="button" class="tab" data-view="assigned" id="assignedTab">Items</button>
     <button type="button" class="tab" data-view="settings" data-i18n="tabSettings" data-i18n-icon aria-label="設定" title="設定">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
@@ -36,6 +37,11 @@
   <div class="bar repos" id="todoRepos"></div>
   <div class="bar" id="actions"></div>
   <ul id="todos"></ul>
+</section>
+
+<section id="mention" class="hidden">
+  <div class="bar repos" id="mentionRepos"></div>
+  <ul id="mentions"></ul>
 </section>
 
 <section id="assigned" class="hidden">

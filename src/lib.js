@@ -10,10 +10,10 @@ const CONFIG_DEFAULTS = { baseUrl: '', intervalSec: 60, notify: true, insecure: 
 const UI = {
   ja: {
     appTitle: 'Notice Me, Senpai!',
-    tabList: 'Activity', tabAssigned: 'Items', tabSettings: 'Settings', refresh: '更新',
+    tabList: 'Activity', tabMention: 'Mention', tabAssigned: 'Items', tabSettings: 'Settings', refresh: '更新',
     winMinimize: '最小化', winClose: '閉じる',
     loading: '取得中…', statusCount: '{n} 件', lastUpdated: '最終更新 {time}',
-    emptyTodos: 'To-Do はありません', emptyAssigned: 'アサインされた作業アイテムはありません',
+    emptyTodos: 'To-Do はありません', emptyMentions: 'Mention はありません', emptyAssigned: 'アサインされた作業アイテムはありません',
     done: '完了', all: 'All', noneRepo: '(なし)',
     duePrefix: '期限', msDuePrefix: 'MS期限', dueToday: '今日まで', noDueDate: '期限なし',
     dueIn: 'あと{n}日', dueOver: '{n}日超過',
@@ -47,10 +47,10 @@ const UI = {
   },
   en: {
     appTitle: 'Notice Me, Senpai!',
-    tabList: 'Activity', tabAssigned: 'Items', tabSettings: 'Settings', refresh: 'Refresh',
+    tabList: 'Activity', tabMention: 'Mentions', tabAssigned: 'Items', tabSettings: 'Settings', refresh: 'Refresh',
     winMinimize: 'Minimize', winClose: 'Close',
     loading: 'Loading…', statusCount: '{n} to-dos', lastUpdated: 'Updated {time}',
-    emptyTodos: 'No To-Dos', emptyAssigned: 'No work items assigned to you',
+    emptyTodos: 'No To-Dos', emptyMentions: 'No mentions', emptyAssigned: 'No work items assigned to you',
     done: 'Done', all: 'All', noneRepo: '(none)',
     duePrefix: 'Due', msDuePrefix: 'Milestone', dueToday: 'today', noDueDate: 'No due date',
     dueIn: 'in {n}d', dueOver: '{n}d overdue',

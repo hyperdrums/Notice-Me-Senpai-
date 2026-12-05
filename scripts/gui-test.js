@@ -427,8 +427,21 @@ async function checkConfigMessage(key, settingsKey = key) {
   // 3) モックのデータが描画される
   await m.fail('todos', 0);
   await click('#refresh');
-  await waitFor('To-Do 一覧 4 件', `document.querySelectorAll('#todos li').length === 4`);
-  check('To-Do タブに 4 件描画', (await count('#todos li')) === 4);
+  const activityIds = `Array.from(document.querySelectorAll('#todos > li > a.todo-link[href]'),
+    link => link.dataset.rowFocus.split(':')[0]).join(',')`;
+  await waitFor('Activity 一覧 3 件', `document.querySelectorAll('#todos .todo-link').length === 3`);
+  const initialActivity = await evl(activityIds);
+  check('Activity には mentioned の id 103 が混ざらない', initialActivity === '101,102,104', initialActivity);
+  check('Activity の分類からメンションが消え、All は 3 件', await evl(`
+    !document.querySelector('#actions .chip[data-value="メンション"]')
+      && document.querySelector('#actions .chip[data-value="all"] .chip-count').textContent === '3'
+  `));
+  check('消えたメンション分類を選択中なら All に戻る', await evl(`(() => {
+    filter.action = 'メンション';
+    render(current);
+    return filter.action === 'all' && document.querySelector('#actions .chip.active').dataset.value === 'all'
+      && ${activityIds} === '101,102,104';
+  })()`));
   await checkTabIndicator('起動時にインジケーターが Activity に合う', 'list');
   await checkChipConnector('Activity の接続線がアクティブなチップに合う', 'list', 'todoRepos', 'actions');
 
@@ -497,17 +510,17 @@ async function checkConfigMessage(key, settingsKey = key) {
   check('エラーバー非表示', await evl(`document.querySelector('#error').classList.contains('hidden')`));
 
   const tags = await evl(`[...document.querySelectorAll('#todos .tag')].map(e => e.textContent).join(',')`);
-  check('種別ラベル', tags === 'レビュー依頼,アサイン,メンション,アサイン', tags);
+  check('種別ラベル', tags === 'レビュー依頼,アサイン,アサイン', tags);
 
   // #18: To-Do の種類は分類なので無彩色の1色。期限は行の右端、絞り込みチップに色の点は付けない
   const tagTones = await evl(`[...document.querySelectorAll('#todos .tag')].map(e => [...e.classList].find(c => c.startsWith('t-'))).join(',')`);
-  check('To-Do の種類ラベルは無彩色', tagTones === 't-muted,t-muted,t-muted,t-muted', tagTones);
+  check('To-Do の種類ラベルは無彩色', tagTones === 't-muted,t-muted,t-muted', tagTones);
   const colors = await evl(`[...new Set([...document.querySelectorAll('#todos .tag')].map(e => getComputedStyle(e).color))]`);
   const [r, g, b] = (colors[0] ?? '').match(/\d+/g)?.map(Number) ?? [0, 255, 0];
   check('To-Do の種類ラベルは無彩色の1色', colors.length === 1 && Math.max(r, g, b) - Math.min(r, g, b) < 32, JSON.stringify(colors));
   check('To-Do の絞り込みチップに色の点を付けない', (await count('#actions .dot')) === 0);
   const todoTrail = await evl(`[...document.querySelectorAll('#todos > li')].map(li => li.querySelector(':scope > .trail > .due') ? 'R' : li.querySelector('.due') ? 'L' : '-').join('')`);
-  check('To-Do の期限も行の右端（完了ボタンの左）に出る', todoTrail === '-R-R', todoTrail);
+  check('To-Do の期限も行の右端（完了ボタンの左）に出る', todoTrail === '-RR', todoTrail);
 
   const meta = await evl(`[...document.querySelectorAll('#todos .meta')].map(e => e.textContent).join('|')`);
   check('経過時間（たった今/時間前/日前）',
@@ -607,7 +620,8 @@ async function checkConfigMessage(key, settingsKey = key) {
       && normalTitlebar.buildVisible && normalTitlebar.fits && normalTitlebar.drag === 'drag'
       && normalTitlebar.pointerEvents === 'none',
     JSON.stringify(normalTitlebar));
-  check('Activity の chip に Items の警告を混ぜない', (await count('#list .chip .warning-count')) === 0);
+  check('Activity のタブとチップに Mention や Items の超過警告を混ぜない',
+    (await count('.tab[data-view=list] .warning-count, #list .chip .warning-count')) === 0);
   await shot('titlebar-build.png', PHASE12_OUT);
   const q = (await m.snapshot()).issuesQuery;
   check('作業アイテムの取得条件（自分の未完了を期限順に 100 件）',
@@ -615,6 +629,67 @@ async function checkConfigMessage(key, settingsKey = key) {
     JSON.stringify(q));
   await checkAssignedWarning('Items と警告バッジを表示し、超過数は読み上げとツールチップで伝える', '期限超過 1 件');
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  const mentionIds = `Array.from(document.querySelectorAll('#mentions > li > a.todo-link[href]'),
+    link => link.dataset.rowFocus.split(':')[0]).join(',')`;
+  const tabOrder = await evl(`Array.from(document.querySelectorAll('.tab-track > .tab'), tab => tab.dataset.view).join(',')`);
+  check('タブ順は Activity → Mention → Items → Settings', tabOrder === 'list,mention,assigned,settings', tabOrder);
+  const enterFrom = (view, direction) => evl(`(() => {
+    document.querySelector('.tab[data-view=${view}]').click();
+    return document.querySelector('#${view}').classList.contains('enter-${direction}');
+  })()`);
+  const mentionSwipe = await evl(`(() => {
+    document.querySelector('#mentionTab').click();
+    const section = document.querySelector('#mention');
+    const targets = [...section.querySelectorAll('.swipe-target')];
+    return {
+      fromRight: section.classList.contains('enter-right'),
+      targetOrder: targets.map(node => node.id || node.tagName).join(','),
+      delays: targets.map(node => parseFloat(getComputedStyle(node).animationDelay)),
+    };
+  })()`);
+  check('Activity から Mention は右から入り、リポジトリバーと 1 行目に 35ms の時差がある',
+    mentionSwipe.fromRight && mentionSwipe.targetOrder === 'mentionRepos,LI'
+      && mentionSwipe.delays[0] === 0 && Math.abs(mentionSwipe.delays[1] - 0.035) < 0.001,
+    JSON.stringify(mentionSwipe));
+  await checkTabIndicator('インジケーターが Mention に合う', 'mention');
+  check('Mention の初期一覧は id 103 のみ', (await evl(mentionIds)) === '103'
+    && (await count('#mentions .tag')) === 1 && (await count('#mentions .done-button')) === 1);
+  check('Mention の警告は mentioned の期限超過だけを数え、期限は行の右端に出る', await evl(`(() => {
+    const tab = document.querySelector('#mentionTab');
+    return tab.title === '期限超過 1 件' && tab.getAttribute('aria-label') === 'Mention (期限超過 1 件)'
+      && Boolean(tab.querySelector('.warning-count[aria-hidden=true]'))
+      && document.querySelector('#mentions > li > .trail .due.over').textContent.startsWith('MS期限');
+  })()`));
+  await clickChip('#mentionRepos', 'proj-a');
+  check('Mention のリポジトリ選択が Activity と同期し、該当なしを表示する', await evl(`
+    document.querySelector('#todoRepos .chip.active').dataset.value === 'group/proj-a'
+      && document.querySelector('#mentions > .empty').textContent === 'Mention はありません'
+      && document.querySelector('#mentionTab').title === '期限超過 1 件'
+  `));
+  await clickChip('#todoRepos', 'All');
+  await waitFor('Mention のスワイプインが完了する', swipeFinished, 5000);
+  const mentionHoverPoint = await evl(`(() => {
+    const row = document.querySelector('#mentions > li').getBoundingClientRect();
+    return { x: row.left + row.width / 2, y: row.top + row.height / 2 };
+  })()`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mentionHoverPoint });
+  const directMentionPath = `(() => {
+    const paths = document.querySelectorAll('#mention > .chip-connector > path');
+    if (document.querySelectorAll('#mention > .bar').length !== 1 || paths.length !== 1) return false;
+    const [path] = paths;
+    const d = path.getAttribute('d');
+    if (path.dataset.target !== 'row' || d.replace(/[^A-Z]/g, '') !== 'MVHVH') return false;
+    const origin = path.ownerSVGElement.getBoundingClientRect();
+    const chip = document.querySelector('#mentionRepos .chip.active').getBoundingClientRect();
+    const row = document.querySelector('#mentions > li').getBoundingClientRect();
+    const [x, y, , , endY, endX] = d.split(' ').filter(token => !'MVH'.includes(token)).map(Number);
+    const near = (actual, expected) => Math.abs(actual - expected) < 0.5;
+    return near(x + origin.left, chip.left + chip.width / 2) && near(y + origin.top, chip.bottom + 4)
+      && near(endX + origin.left, row.left - 4) && near(endY + origin.top, row.top + row.height / 2);
+  })()`;
+  check('Mention のホバー線はリポジトリチップから行へ直接伸びる',
+    await waitFor('Mention のホバー線', directMentionPath, 5000));
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
   const itemsSwipe = await evl(`(() => {
     document.querySelector('.tab[data-view=assigned]').click();
     const [first, second] = document.querySelectorAll('#assignedItems > li');
@@ -636,6 +711,9 @@ async function checkConfigMessage(key, settingsKey = key) {
   })()`;
   check('Items のスワイプイン完了後に enter クラスと時差指定を除去する',
     await waitFor('Items のスワイプインが完了する', swipeClean, 5000));
+  check('Items → Mention → Activity はそれぞれ左から入る',
+    await enterFrom('mention', 'left') && await enterFrom('list', 'left'));
+  await click('.tab[data-view=assigned]');
   await cdp.send('Emulation.setEmulatedMedia', { features: [] });
   await checkTabIndicator('タブ切替でインジケーターが Items に移動する', 'assigned');
   const warningPinState = `(() => {
@@ -806,7 +884,7 @@ async function checkConfigMessage(key, settingsKey = key) {
     `照合 ${beforeRepeat.closesIssueRequests.length} → ${afterRepeat.closesIssueRequests.length}`);
   check('個別 Issue の MR 有無確認リクエストは発生しない', afterRepeat.perIssueRequests.length === 0,
     JSON.stringify(afterRepeat.perIssueRequests));
-  check('MR の同期は To-Do の件数に加算されない', (await count('#todos li')) === 4
+  check('MR の同期は To-Do の件数に加算されない', (await count('#todos .todo-link, #mentions .todo-link')) === 4
     && (await evl('window.api.getState().then(s => s.count)')) === 4);
   await shot('07-related-mrs-ja.png');
 
@@ -821,7 +899,7 @@ async function checkConfigMessage(key, settingsKey = key) {
   await refreshMrs();
   await waitFor('MR 同期だけのエラー', `!document.querySelector('#mrSyncError').hidden`);
   check('MR 同期に失敗しても To-Do と最後の MR 情報を維持する',
-    (await count('#todos li')) === 4 &&
+    (await count('#todos .todo-link, #mentions .todo-link')) === 4 &&
     await evl(`document.querySelector('#error').classList.contains('hidden') && ${badgeState(2, 23, 2, 45)} === 'クローズ（未マージ）'`));
   await m.fail('mergeRequests', 0);
   await m.transitionMr('reopen-issue'); // 後続の既存テストでは初期の7件が必要。
@@ -842,7 +920,7 @@ async function checkConfigMessage(key, settingsKey = key) {
     const chipCount = await count(`${bar} > .chip`);
     for (let i = 1; i <= chipCount; i++) todoOrder.push(`${bar} > button.chip:nth-child(${i})`);
   }
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 3; i++) {
     todoOrder.push(`#todos > li:nth-child(${i}) > a.todo-link[href]`, `#todos > li:nth-child(${i}) > .done-button`);
   }
   todoOrder.push('#refresh');
@@ -859,13 +937,13 @@ async function checkConfigMessage(key, settingsKey = key) {
   await focus('#refresh');
   await checkTodoOrder('Activity の Shift+Tab は更新からチップへ逆順に辿れる', todoOrder.slice(0, -1).reverse(), 8);
 
-  const activityRepo = '#todoRepos button.chip[data-value="other/proj-b"]';
+  const activityRepo = '#todoRepos button.chip[data-value="group/proj-a"]';
   await focus(activityRepo);
   await pressKey(enterKey);
-  await waitFor('proj-b のみ', `document.querySelectorAll('#todos li').length === 2`);
+  await waitFor('proj-a のみ', `document.querySelectorAll('#todos li').length === 2`);
   check('Activity の Enter でリポジトリを絞り込み、同じチップにフォーカス枠を保つ',
     (await count('#todos li')) === 2 && await isFocused(`${activityRepo}[aria-pressed="true"]:focus-visible`));
-  const activityAction = '#actions button.chip[data-value="メンション"]';
+  const activityAction = '#actions button.chip[data-value="アサイン"]';
   await focus(activityAction);
   await pressKey(spaceKey);
   await waitFor('種別でも絞り込み', `document.querySelectorAll('#todos li').length === 1`);
@@ -875,7 +953,7 @@ async function checkConfigMessage(key, settingsKey = key) {
   await shot('03-filtered.png');
 
   const todoLink = '#todos a.todo-link[href]';
-  const todoUrl = `${m.url}/other/proj-b/-/merge_requests/7`;
+  const todoUrl = `${m.url}/group/proj-a/-/issues/17`;
   const beforeTodoOpen = await evlMain('globalThis.__opened.length');
   await focus(todoLink);
   await evl('render(current)');
@@ -896,7 +974,7 @@ async function checkConfigMessage(key, settingsKey = key) {
   check('Activity のマウス選択ではキーボード用のフォーカス枠を出さない',
     (await count(`${allActions}[aria-pressed="true"]`)) === 1 && (await count('#list .chip:focus-visible')) === 0);
   await clickChip('#todoRepos', 'All');
-  await waitFor('全件に戻す', `document.querySelectorAll('#todos li').length === 4`);
+  await waitFor('Activity の全件に戻す', `${activityIds} === '101,102,104'`);
 
   // 7) 「完了」ボタン → 押した瞬間に反応し、失敗時は復元、成功時は一覧から消える
   const head = await evl(`document.querySelector('#todos li .title').textContent`);
@@ -927,7 +1005,7 @@ async function checkConfigMessage(key, settingsKey = key) {
   check('完了クリック直後に行が処理中になり、ボタンが無効になる', pending.immediate);
   check('再描画後も完了処理中の表示とボタンの無効状態を維持する', pending.afterRender);
   await waitUntil('モック側で完了', async () => (await m.snapshot()).done.length === 1);
-  await waitFor('一覧から消える', `!(${doneRow}) && document.querySelectorAll('#todos li').length === 3`);
+  await waitFor('一覧から消える', `!(${doneRow}) && ${activityIds} === '102,104'`);
   check('完了ボタンで To-Do が消える', true, `先頭: ${head.slice(0, 12)}…`);
   check('完了ボタンは行の URL を開かない', await evlMain('globalThis.__opened.length') === openedBeforeDone);
   const snap = await m.snapshot();
@@ -956,7 +1034,7 @@ async function checkConfigMessage(key, settingsKey = key) {
       CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { window.__badge = t; return origText.call(this, t, ...a); };`,
   });
   await cdp.send('Page.reload');
-  await waitFor('再読み込み後に一覧', `document.querySelectorAll('#todos li').length === 3`, 20000);
+  await waitFor('再読み込み後に一覧', `${activityIds} === '102,104' && ${mentionIds} === '103'`, 20000);
   await waitFor('バッジ画像を描画', `window.__draws.length > 0`, 10000);
   await waitUntil('バッジ IPC が main に届く', () => evlMain('globalThis.__badgePayload'));
   const draws = await evl(`window.__draws`);
@@ -972,10 +1050,14 @@ async function checkConfigMessage(key, settingsKey = key) {
 
   // 9) 新着（通知は main 側で記録だけする）
   await m.push();
-  await waitFor('新着がポーリングで反映', `document.querySelectorAll('#todos li').length === 4`, 30000);
-  check('新着 To-Do がポーリングで増える', (await count('#todos li')) === 4);
-  const fresh = await evl(`document.querySelector('#todos li .title').textContent`);
-  check('新着が先頭に表示', fresh.includes('モックから押した新着'), fresh);
+  await waitFor('新着がポーリングで Mention に反映', `${mentionIds} === '901,103'`, 30000);
+  await click('#mentionTab');
+  const fresh = await evl(`document.querySelector('#mention:not(.hidden) #mentions li .title')?.textContent`);
+  check('新着が Mention の先頭に表示', fresh?.includes('モックから押した新着 1'), fresh);
+  const pushedMentions = await evl(mentionIds);
+  check('Mention の新着反映後は id 901 と id 103 のみ', pushedMentions === '901,103', pushedMentions);
+  check('新着の mentioned は Activity に混ざらない', (await evl(activityIds)) === '102,104');
+  check('新着の mentioned も通知する', (await shownBodies()).includes('モックから押した新着 1'));
   await shot('04-new-arrival.png');
 
   // 9-2) 作業アイテムだけ取得に失敗しても To-Do は動き続ける
@@ -988,7 +1070,7 @@ async function checkConfigMessage(key, settingsKey = key) {
   await waitFor('作業アイテムの失敗が表示される', `${errorText}.includes('作業アイテムの取得に失敗')`);
   const partialErr = await evl(errorText);
   check('作業アイテムの失敗だと分かるメッセージ', partialErr.includes('HTTP 500'), partialErr);
-  check('作業アイテムが失敗しても To-Do は更新', (await count('#todos li')) === 5);
+  check('作業アイテムが失敗しても Mention は更新', (await count('#mentions .todo-link')) === 3);
   check('作業アイテムが失敗しても To-Do のバッジは更新', (await evl(`window.__badge`)) === '5');
   check('作業アイテムが失敗しても新着を通知', (await shownBodies()).includes('モックから押した新着 2'));
   check('作業アイテムの前回の一覧が残る', (await count(ROWS)) === 7);
@@ -1005,7 +1087,8 @@ async function checkConfigMessage(key, settingsKey = key) {
   await waitFor('To-Do の失敗が表示される', `${errorShown} && ${errorText}.includes('取得失敗')`);
   const todoErr = await evl(errorText);
   check('To-Do の失敗は取得失敗と表示', todoErr === '取得失敗: HTTP 500', todoErr);
-  check('To-Do の失敗で一覧とバッジは維持', (await count('#todos li')) === 5 && (await evl(`window.__badge`)) === '5');
+  check('To-Do の失敗で両タブの一覧とバッジは維持', (await evl(activityIds)) === '102,104'
+    && (await count('#mentions .todo-link')) === 3 && (await evl(`window.__badge`)) === '5');
   const todoHitsBeforeRecovery = (await m.snapshot()).conditionalHitsByList.todos;
   await m.fail('todos', 0);
   await click('#refresh');
@@ -1108,7 +1191,7 @@ async function checkConfigMessage(key, settingsKey = key) {
   await m.push();
   await click('#refresh');
   await waitFor('作業アイテムを待たずに To-Do が更新', `
-    document.querySelectorAll('#todos li').length === 6 && current.updatedAt > ${previousUpdatedAt}
+    document.querySelectorAll('#mentions .todo-link').length === 4 && current.updatedAt > ${previousUpdatedAt}
       && !${lastUpdated}.hidden && ${lastUpdated}.textContent
       && !document.querySelector('#status').textContent
   `, 10000);
@@ -1132,17 +1215,19 @@ async function checkConfigMessage(key, settingsKey = key) {
   check('To-Do と作業アイテムの両方で 304 が戻る', after304.conditionalHits > before304.conditionalHits
     && after304.conditionalHitsByList.todos > before304.conditionalHitsByList.todos
     && after304.conditionalHitsByList.issues > before304.conditionalHitsByList.issues);
-  check('304 でも一覧を保ち、重複通知しない', (await count('#todos li')) === 6 && (await count(ROWS)) === 7
+  check('304 でも一覧を保ち、重複通知しない', (await evl(activityIds)) === '102,104'
+    && (await count('#mentions .todo-link')) === 4 && (await count(ROWS)) === 7
     && (await shownBodies()).length === notificationsBefore304);
   await m.push();
-  await waitFor('304 のあとも新着を拾える', `document.querySelectorAll('#todos li').length === 7`);
+  await waitFor('304 のあとも Mention に新着を拾える', `${mentionIds} === '904,903,902,901,103'`);
   check('304 のあとも新着を通知する', (await shownBodies()).includes('モックから押した新着 4'));
   // ETag を無効にしたサーバでも、200 の本文から一覧を更新できる。
   await m.etagOff();
   await m.setAssignedCount(8);
   await evl('window.api.refresh()');
   await waitFor('ETag なしのフル取得で一覧を更新する', `document.querySelectorAll(${JSON.stringify(ROWS)}).length === 8`);
-  check('ETag なしでも To-Do と作業アイテムを表示できる', (await count('#todos li')) === 7 && (await count(ROWS)) === 8);
+  check('ETag なしでも To-Do と作業アイテムを表示できる', (await evl(activityIds)) === '102,104'
+    && (await count('#mentions .todo-link')) === 5 && (await count(ROWS)) === 8);
   await m.setAssignedCount(null);
   await evl('window.api.refresh()');
   await waitFor('作業アイテムを 7 件に戻す', `document.querySelectorAll(${JSON.stringify(ROWS)}).length === 7`);
@@ -1166,7 +1251,7 @@ async function checkConfigMessage(key, settingsKey = key) {
     const out = await evl(`(() => {
       const refresh = document.querySelector('#refresh');
       const out = {
-        tabs: [...document.querySelectorAll('.tab')].map(e => e.textContent),
+        tabs: [...document.querySelectorAll('.tab')].map(e => e.textContent.trim()),
         chips: [...document.querySelectorAll('.bar .chip:first-child')].map(e => e.textContent),
         refreshText: refresh.textContent.trim(),
         refreshIcon: !!refresh.querySelector('svg[aria-hidden="true"] path'),
@@ -1181,13 +1266,13 @@ async function checkConfigMessage(key, settingsKey = key) {
       return out;
     })()`);
     delete out.settingsTab;
-    check(`${locale}: タブは Activity / Items / 設定アイコン`,
-      out.tabs[0] === 'Activity' && out.tabs[1] === 'Items'
+    check(`${locale}: タブは Activity / Mention(s) / Items / 設定アイコン`,
+      out.tabs.join('|') === `Activity|${locale === 'en' ? 'Mentions' : 'Mention'}|Items|`
         && out.settingsText === '' && out.settingsIcon
         && out.settingsLabel === settingsLabel && out.settingsTitle === settingsLabel,
       `${out.tabs.join('|')} / settings=${out.settingsText} label=${out.settingsLabel}`);
     check(`${locale}: 絞り込みの先頭は All`,
-      out.chips.length === 4 && out.chips.every(text => /^All \d+$/.test(text)), out.chips.join('|'));
+      out.chips.length === 5 && out.chips.every(text => /^All \d+$/.test(text)), out.chips.join('|'));
     check(`${locale}: 更新はアイコン表示、aria-label と title は翻訳済み`,
       out.refreshIcon && out.refreshText === '' && out.refreshLabel === refreshLabel && out.refreshTitle === refreshLabel);
   };
@@ -1200,8 +1285,14 @@ async function checkConfigMessage(key, settingsKey = key) {
   await waitFor('英語に切り替わる', `document.documentElement.lang === 'en'`, 20000);
   await checkTabIndicator('言語切替でラベルの幅が戻ってもインジケーターが Settings に合う', 'settings');
   await checkFixedLabels('en', 'Refresh', 'Settings');
-  const tagsEn = await evl(`[...document.querySelectorAll('#todos .tag')].map(e => e.textContent).join(',')`);
-  check('種別ラベルが英語', /Mentioned/.test(tagsEn) && /Assigned/.test(tagsEn) && !/メンション/.test(tagsEn), tagsEn);
+  check('英語の Mention タブに超過数の補助文言を表示する', await evl(`
+    document.querySelector('#mentionTab').getAttribute('aria-label') === 'Mentions (1 overdue)'
+  `));
+  const tagsEn = await evl(`['#todos', '#mentions'].map(list =>
+    [...document.querySelectorAll(list + ' .tag')].map(e => e.textContent).join(',')
+  )`);
+  check('両タブの種別ラベルが英語', tagsEn[0] === 'Assigned,Assigned'
+    && tagsEn[1] === Array(5).fill('Mentioned').join(','), tagsEn.join(' / '));
   const doneEn = await evl(`document.querySelector('#todos button').getAttribute('aria-label')`);
   check('完了ボタンの読み上げ名が Done', doneEn === 'Done', doneEn);
   const titleEn = await evl(`${lastUpdated}.title`);
@@ -1241,7 +1332,7 @@ async function checkConfigMessage(key, settingsKey = key) {
       const clippedTab = element.matches('.tab') && (rect.left < trackRect.left || rect.right > trackRect.right
         || rect.top !== tabs[0].getBoundingClientRect().top || rect.bottom > trackRect.bottom
         || element.scrollWidth > element.clientWidth);
-      const badTrack = element === track && tabs.length !== 3;
+      const badTrack = element === track && tabs.length !== 4;
       const icon = element.querySelector('svg')?.getBoundingClientRect();
       const hasIcon = element.matches('#refresh, .tab[data-view=settings]');
       const clippedIcon = hasIcon && (!icon || icon.width === 0 ||
