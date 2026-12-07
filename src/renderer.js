@@ -302,14 +302,14 @@ function renderTodos(todos, error) {
   }
   const inRepo = todos.filter(t => filter.todoRepo === 'all' || todoRepo(t, lang) === filter.todoRepo);
   const actionOf = t => actionLabel(lang, t.action_name);
-  const activity = inRepo.filter(t => t.action_name !== 'mentioned');
+  const activity = inRepo.filter(t => !isMention(t));
   renderChips($('#actions'), 'action', countBy(activity, actionOf));
   const shownActivity = activity.filter(t => filter.action === 'all' || actionOf(t) === filter.action);
-  const mentions = inRepo.filter(t => t.action_name === 'mentioned');
+  const mentions = inRepo.filter(isMention);
   renderTodoRows(todoConnector, shownActivity, 'emptyTodos', error);
   renderTodoRows(mentionConnector, mentions, 'emptyMentions', error);
 
-  const overdue = todos.filter(t => t.action_name === 'mentioned' && dueInfoOr(t, lang)?.cls === 'due over').length;
+  const overdue = todos.filter(t => isMention(t) && dueInfoOr(t, lang)?.cls === 'due over').length;
   const tab = $('#mentionTab');
   const label = tr(lang, 'tabMention');
   tab.textContent = label;

@@ -200,7 +200,8 @@ async function start({ port = 0, quiet = false } = {}) {
     if (p === '/__push') {
       state.pushed++;
       const t = makeTodo({
-        id: 900 + state.pushed, action_name: 'mentioned', target_type: 'Issue',
+        // 偶数回目はコメント先頭の @ 指定（directly_addressed）にして、両方が Mention に入ることを確かめる（#104）
+        id: 900 + state.pushed, action_name: state.pushed % 2 ? 'mentioned' : 'directly_addressed', target_type: 'Issue',
         target: { iid: 90, title: `モックから押した新着 ${state.pushed}` },
         project: { id: 1, name_with_namespace: 'Group / Proj A', path_with_namespace: 'group/proj-a' },
         target_url: `${base}/group/proj-a/-/issues/90`,
