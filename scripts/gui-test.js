@@ -1071,6 +1071,8 @@ async function checkConfigMessage(key, settingsKey = key) {
   const partialErr = await evl(errorText);
   check('作業アイテムの失敗だと分かるメッセージ', partialErr.includes('HTTP 500'), partialErr);
   check('作業アイテムが失敗しても Mention は更新', (await count('#mentions .todo-link')) === 3);
+  check('directly_addressed の id 902 は Mention に入り Activity に混ざらない（#104）',
+    (await evl(mentionIds)).split(',').includes('902') && !(await evl(activityIds)).split(',').includes('902'));
   check('作業アイテムが失敗しても To-Do のバッジは更新', (await evl(`window.__badge`)) === '5');
   check('作業アイテムが失敗しても新着を通知', (await shownBodies()).includes('モックから押した新着 2'));
   check('作業アイテムの前回の一覧が残る', (await count(ROWS)) === 7);

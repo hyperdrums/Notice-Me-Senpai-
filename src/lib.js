@@ -126,6 +126,11 @@ function tr(lang, key, vars) {
 // 未知の action_name は GitLab の生の値をそのまま出す
 const actionLabel = (lang, name) => ACTIONS[lang]?.[name] ?? ACTIONS.ja[name] ?? name;
 
+// Mention タブに出す To-Do。GitLab はコメント先頭の @ 指定を directly_addressed、
+// 本文中の @ 指定を mentioned として返すので、どちらもメンションとして扱う（#104）
+const MENTION_ACTIONS = new Set(['mentioned', 'directly_addressed']);
+const isMention = t => MENTION_ACTIONS.has(t?.action_name);
+
 // ---------- ラベルの色 ----------
 // To-Do の種類は「分類」で意味を持たないので無彩色（muted）にそろえる（#18）。
 // 何かが壊れていて対応が必要な種類だけ danger で強調する。CSS の .t-<名前> に対応させる。
@@ -273,7 +278,7 @@ function ago(iso, opts = {}) {
 // ブラウザでは module が無いのでこの行は効かない。Node（テスト）だけ通る
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    LANGS, CONFIG_DEFAULTS, TYPES, UI, ACTIONS, WORK_ITEM_TYPES, ACTION_TONES, WORK_ITEM_TONES, ASSIGNED_LIMIT, ASSIGNED_TIMEOUT_MS, tr, actionLabel, actionTone, workItemTone,
+    LANGS, CONFIG_DEFAULTS, TYPES, UI, ACTIONS, WORK_ITEM_TYPES, ACTION_TONES, WORK_ITEM_TONES, ASSIGNED_LIMIT, ASSIGNED_TIMEOUT_MS, tr, actionLabel, isMention, actionTone, workItemTone,
     MR_STATUS_LABELS, mrStatus,
     apiUrl, mergeConfig, intervalSec, freshTodos, todoRepo, issueRepo, shortName, dueInfo, ago,
     todoRef, workItemType, workItemTypeLabel, splitByDue, countOverdue, reachedLimit, assignedPatch, assignedTabLabel,

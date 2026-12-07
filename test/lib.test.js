@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  LANGS, CONFIG_DEFAULTS, TYPES, UI, ACTIONS, WORK_ITEM_TYPES, ACTION_TONES, WORK_ITEM_TONES, ASSIGNED_LIMIT, tr, actionLabel, actionTone, workItemTone,
+  LANGS, CONFIG_DEFAULTS, TYPES, UI, ACTIONS, WORK_ITEM_TYPES, ACTION_TONES, WORK_ITEM_TONES, ASSIGNED_LIMIT, tr, actionLabel, isMention, actionTone, workItemTone,
   MR_STATUS_LABELS, mrStatus,
   apiUrl, mergeConfig, intervalSec, freshTodos, todoRepo, issueRepo, shortName, dueInfo, ago,
   todoRef, workItemType, workItemTypeLabel, splitByDue, countOverdue, reachedLimit, assignedPatch, assignedTabLabel,
@@ -274,6 +274,20 @@ test('actionLabel: GitLab の action_name をラベルにする', () => {
 
 test('actionLabel: 未知の action は GitLab の生の値を返す', () => {
   assert.equal(actionLabel('en', 'future_action'), 'future_action');
+});
+
+test('isMention: mentioned と directly_addressed をメンションとして扱う（#104）', () => {
+  assert.equal(isMention({ action_name: 'mentioned' }), true);
+  assert.equal(isMention({ action_name: 'directly_addressed' }), true);
+  assert.equal(isMention({ action_name: 'assigned' }), false);
+  assert.equal(isMention({ action_name: 'review_requested' }), false);
+  assert.equal(isMention(undefined), false);
+});
+
+test('isMention: ラベルが「メンション」の action はすべて Mention タブに振り分ける', () => {
+  for (const name of Object.keys(ACTIONS.ja)) {
+    assert.equal(isMention({ action_name: name }), actionLabel('ja', name) === actionLabel('ja', 'mentioned'), name);
+  }
 });
 
 test('翻訳: ja と en でキーが揃っている', () => {
