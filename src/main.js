@@ -8,7 +8,7 @@ const { createHash } = require('crypto');
 const { newMrCache, rememberIssues, mrView, syncMrProject } = require('./mr-sync.js');
 const { newEtagStore, fetchWithEtag, invalidate, clearEtags } = require('./etag.js');
 const { fetchTodos } = require('./todos.js');
-const { CONFIG_DEFAULTS, ASSIGNED_LIMIT, ASSIGNED_TIMEOUT_MS, apiUrl, mergeConfig, intervalSec, freshTodos, assignedPatch, tr } = require('./lib.js');
+const { CONFIG_DEFAULTS, ASSIGNED_LIMIT, ASSIGNED_TIMEOUT_MS, apiUrl, browserUrl, mergeConfig, intervalSec, freshTodos, assignedPatch, tr } = require('./lib.js');
 
 const idleIcon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'nms-idle.ico'));
 const alertIcon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'nms-alert.ico'));
@@ -298,8 +298,9 @@ function schedule() {
   poll();
 }
 
+// 一覧・通知のリンクはすべてここを通る。設定がオンなら GitLab URL のアドレスに差し替える（#106）
 function openUrl(url) {
-  if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(browserUrl(url, config.baseUrl, config.openViaBaseUrl));
 }
 
 // ---------- ウィンドウ / トレイ ----------
