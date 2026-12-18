@@ -3,7 +3,7 @@
 // 変更してもよいのは「引数だけで結果が決まる」関数だけ。I/O はここに書かない。
 
 const LANGS = ['ja', 'en'];
-const CONFIG_DEFAULTS = { baseUrl: '', intervalSec: 60, notify: true, insecure: false, autoStart: false, lang: 'ja' };
+const CONFIG_DEFAULTS = { baseUrl: '', intervalSec: 60, notify: true, insecure: false, openViaBaseUrl: false, autoStart: false, lang: 'ja' };
 
 // ---------- 表示文字列 ----------
 // {name} の形 for 差し込み。翻訳が欠けていたら日本語に落ちる
@@ -30,6 +30,7 @@ const UI = {
     chkNotify: '新着時にデスクトップ通知',
     chkAutoStart: 'Windows ログイン時に起動（最小化）',
     chkInsecure: '証明書エラーを無視（自己署名証明書のオンプレ用）',
+    chkOpenViaBaseUrl: 'リンクを GitLab URL のアドレスで開く（トンネル・ポート転送用）',
     btnSave: '保存', saved: '保存しました',
     hintToken: 'トークンは Windows の DPAPI で暗号化して保存されます。',
     tokenSaved: '保存済み（変更時のみ入力）', tokenNew: 'glpat-xxxxxxxx',
@@ -67,6 +68,7 @@ const UI = {
     chkNotify: 'Desktop notification on new items',
     chkAutoStart: 'Start on Windows sign-in (minimized)',
     chkInsecure: 'Ignore certificate errors (self-signed on-prem)',
+    chkOpenViaBaseUrl: 'Open links via the GitLab URL (for tunnels / port forwarding)',
     btnSave: 'Save', saved: 'Saved',
     hintToken: 'Tokens are stored encrypted with Windows DPAPI.',
     tokenSaved: 'Saved (type only to change)', tokenNew: 'glpat-xxxxxxxx',
@@ -173,10 +175,31 @@ function mergeConfig(prev, input) {
     intervalSec: Number(input.intervalSec) || CONFIG_DEFAULTS.intervalSec,
     notify: !!input.notify,
     insecure: !!input.insecure,
+    openViaBaseUrl: !!input.openViaBaseUrl,
     autoStart: !!input.autoStart,
     lang: LANGS.includes(input.lang) ? input.lang : prev.lang ?? CONFIG_DEFAULTS.lang,
     token: input.token ? String(input.token).trim() : prev.token,
   };
+}
+
+// ブラウザで開く URL。GitLab が返すリンク（target_url / web_url）は GitLab 側の external_url で
+// 組み立てられるため、トンネルやポート転送で接続していると baseUrl と違うアドレスになる（#106）。
+// enabled のときだけ、スキーム・ホスト・ポートを baseUrl のものに差し替える。パスとクエリはそのまま
+function browserUrl(url, baseUrl, enabled) {
+  if (!enabled) return url;
+  try {
+    const u = new URL(url);
+    const base = new URL(baseUrl);
+    const web = /^https?:$/;
+    if (!web.test(u.protocol) || !web.test(base.protocol)) return url;
+    // host の setter はポートが無いと元のポートを残すので、hostname と port を別に入れる
+    u.protocol = base.protocol;
+    u.hostname = base.hostname;
+    u.port = base.port;
+    return u.toString();
+  } catch {
+    return url;
+  }
 }
 
 // ポーリング間隔（秒）。最小 15 秒
@@ -280,7 +303,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LANGS, CONFIG_DEFAULTS, TYPES, UI, ACTIONS, WORK_ITEM_TYPES, ACTION_TONES, WORK_ITEM_TONES, ASSIGNED_LIMIT, ASSIGNED_TIMEOUT_MS, tr, actionLabel, isMention, actionTone, workItemTone,
     MR_STATUS_LABELS, mrStatus,
-    apiUrl, mergeConfig, intervalSec, freshTodos, todoRepo, issueRepo, shortName, dueInfo, ago,
+    apiUrl, browserUrl, mergeConfig, intervalSec, freshTodos, todoRepo, issueRepo, shortName, dueInfo, ago,
     todoRef, workItemType, workItemTypeLabel, splitByDue, countOverdue, reachedLimit, assignedPatch, assignedTabLabel,
   };
 }

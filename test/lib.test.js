@@ -5,7 +5,7 @@ const path = require('node:path');
 const {
   LANGS, CONFIG_DEFAULTS, TYPES, UI, ACTIONS, WORK_ITEM_TYPES, ACTION_TONES, WORK_ITEM_TONES, ASSIGNED_LIMIT, tr, actionLabel, isMention, actionTone, workItemTone,
   MR_STATUS_LABELS, mrStatus,
-  apiUrl, mergeConfig, intervalSec, freshTodos, todoRepo, issueRepo, shortName, dueInfo, ago,
+  apiUrl, browserUrl, mergeConfig, intervalSec, freshTodos, todoRepo, issueRepo, shortName, dueInfo, ago,
   todoRef, workItemType, workItemTypeLabel, splitByDue, countOverdue, reachedLimit, assignedPatch, assignedTabLabel,
 } = require('../src/lib.js');
 
@@ -27,13 +27,46 @@ test('mergeConfig: トークンが空欄なら既存を維持する', () => {
 
 test('mergeConfig: 入力値を正しい型に直す', () => {
   const c = mergeConfig({ token: 't' }, {
-    baseUrl: '  https://gitlab.com  ', intervalSec: '120', notify: 1, insecure: 0, autoStart: true,
+    baseUrl: '  https://gitlab.com  ', intervalSec: '120', notify: 1, insecure: 0, openViaBaseUrl: 'on', autoStart: true,
   });
   assert.equal(c.baseUrl, 'https://gitlab.com');
   assert.equal(c.intervalSec, 120);
   assert.equal(c.notify, true);
   assert.equal(c.insecure, false);
+  assert.equal(c.openViaBaseUrl, true);
   assert.equal(c.autoStart, true);
+});
+
+test('mergeConfig: リンクの差し替えは既定でオフ', () => {
+  assert.equal(CONFIG_DEFAULTS.openViaBaseUrl, false);
+  assert.equal(mergeConfig({}, {}).openViaBaseUrl, false);
+});
+
+// ---------- browserUrl（#106） ----------
+test('browserUrl: オフなら GitLab が返した URL のまま', () => {
+  const url = 'http://192.168.0.10/group/proj/-/merge_requests/42';
+  assert.equal(browserUrl(url, 'http://localhost:8080', false), url);
+  assert.equal(browserUrl(url, 'http://localhost:8080', undefined), url);
+});
+
+test('browserUrl: オンならスキーム・ホスト・ポートだけ baseUrl に差し替える', () => {
+  assert.equal(browserUrl('http://192.168.0.10/group/proj/-/merge_requests/42?tab=diffs#note_1', 'http://localhost:8080', true),
+    'http://localhost:8080/group/proj/-/merge_requests/42?tab=diffs#note_1');
+  assert.equal(browserUrl('http://192.168.0.10/group/proj/-/issues/7', 'https://localhost:8443/', true),
+    'https://localhost:8443/group/proj/-/issues/7');
+});
+
+test('browserUrl: baseUrl にポートが無ければ元のポートを残さない', () => {
+  assert.equal(browserUrl('http://gitlab.internal:8929/g/p/-/issues/1', 'https://gitlab.example.com', true),
+    'https://gitlab.example.com/g/p/-/issues/1');
+});
+
+test('browserUrl: baseUrl が不正・http(s) 以外なら差し替えない', () => {
+  const url = 'http://192.168.0.10/g/p/-/issues/1';
+  assert.equal(browserUrl(url, '', true), url);
+  assert.equal(browserUrl(url, 'localhost:8080', true), url);
+  assert.equal(browserUrl(url, 'ftp://localhost', true), url);
+  assert.equal(browserUrl('not a url', 'http://localhost:8080', true), 'not a url');
 });
 
 test('mergeConfig: 取得間隔が不正なら既定の 60 秒', () => {

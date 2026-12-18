@@ -781,6 +781,19 @@ async function checkConfigMessage(key, settingsKey = key) {
   await waitUntil('行のクリックで web_url を開く', async () => (await evlMain('globalThis.__opened.length')) === 1);
   const opened = await evlMain('globalThis.__opened[0]');
   check('行のクリックで web_url を開く', opened === 'http://127.0.0.1/group/proj-a/-/issues/17', opened);
+  // #106: モックの web_url はポートなし（GitLab 側の external_url 相当）。設定をオンにすると GitLab URL のアドレスで開く。
+  // 後続のテストは差し替えなしを前提にするので、最後にオフへ戻す
+  const setOpenViaBaseUrl = async on => {
+    await evl(`(() => { const f = document.querySelector('#form'); f.openViaBaseUrl.checked = ${on}; f.requestSubmit(); })()`);
+    await waitFor(`リンク差し替えを${on ? 'オン' : 'オフ'}で保存する`, `!document.querySelector('#form button[type=submit]').disabled`);
+  };
+  await setOpenViaBaseUrl(true);
+  await click(ROWS);
+  await waitUntil('差し替えをオンにして行をクリックする', async () => (await evlMain('globalThis.__opened.length')) === 2);
+  const rewritten = await evlMain('globalThis.__opened[1]');
+  check('設定がオンなら GitLab URL のアドレスで開く（#106）', rewritten === `${m.url}/group/proj-a/-/issues/17`, rewritten);
+  await setOpenViaBaseUrl(false);
+  await evlMain('globalThis.__opened.length = 0; true');
   const typeChips = await evl(`[...document.querySelectorAll('#assignedTypes .chip')].map(e => e.textContent).join('|')`);
   check('種別のチップ', typeChips === 'All 7|Issue 4|タスク 2|インシデント 1', typeChips);
   await shot('02-assigned.png');

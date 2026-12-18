@@ -547,6 +547,7 @@ async function loadForm() {
   f.notify.checked = c.notify;
   f.autoStart.checked = c.autoStart;
   f.insecure.checked = c.insecure;
+  f.openViaBaseUrl.checked = c.openViaBaseUrl;
   f.elements.lang.value = lang;
   f.token.placeholder = c.hasToken ? tr(lang, 'tokenSaved') : tr(lang, 'tokenNew');
   if (!c.baseUrl || !c.hasToken) showView('settings', false);
@@ -567,6 +568,7 @@ $('#form').onsubmit = async e => {
       notify: f.notify.checked,
       autoStart: f.autoStart.checked,
       insecure: f.insecure.checked,
+      openViaBaseUrl: f.openViaBaseUrl.checked,
       lang: f.elements.lang.value,
     });
     settingsSaveError = error;
